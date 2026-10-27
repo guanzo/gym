@@ -24,12 +24,27 @@ Pipeline under test: Hunyuan3D-2.1 shape → Hi3D refine → simplify → TRELLI
 
 ## Gaps for general game-asset work
 
+Open, in priority order:
+
+- **Clean low-poly topology.** The main reason ships and props still lose to Tripo, whose low-poly mode gives flat
+  panels and tidy triangles. Decimating a dense generated mesh leaves soft, lumpy panels. Next idea: an automatic
+  Blender step that finds near-flat regions, flattens each onto its best-fit plane, then dissolves them into
+  panels, leaving curved parts to decimate. Risk: small features (window frames) flatten with their panel.
+- **Four-view painting.** Paint conditions on the front view only, so sides and back are guessed. Built, not yet
+  run: the paint server takes optional `image_left/back/right` and cycles (`stochastic`) or averages (`average`)
+  the views across sampling steps, like TRELLIS v1's multi-image mode; `pipeline.py --paint-views
+  stochastic|average` (use `--from paint` to redo an existing paint). Unknown: the model gets no camera poses, so
+  it may paint a view onto the wrong side. Test on the boulder, then on something with distinct sides.
 - **Part segmentation.** No way to split a fused mesh into parts (moving pieces, per-part materials, rigid rigs).
   Candidates: Hunyuan3D-Part (P3-SAM / X-Part), NVIDIA PartField, PartCrafter.
-- **Clean low-poly topology.** Plain decimation is the weakest step (upstream says so). Nothing matches Tripo's
-  low-poly mode at a fixed triangle budget.
-- **Multiview input.** Shape and paint take one image; Mule has front/left/back/right concept views for every asset.
+- **Rigging.** Make-It-Animatable vs Tripo's Mixamo rig on a Mule NPC: untested.
+- **Batch mode.** One list of assets in, all made overnight, one summary out; ideally each model loads once per batch.
+- **Progress while running.** Post each finished step to Mule's media viewer; later, consider upstream's own web
+  studio (`studio/`, `web/`: job queue, library, 3D preview), never set up here.
+- **Finer four-view shape** (`--octree 512`): cheap test for sharper ship detail.
 - **Quad output for deforming meshes.** Nothing produces quads; characters rely on triangle meshes.
+
+Covered: multiview shape input (`scripts/shape_mv.py`).
 
 ## Improvements to try (16 GB)
 

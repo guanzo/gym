@@ -19,7 +19,8 @@ from model_server_sdk import GenerationError, InvalidInput, create_app
 def test_sdk_contract():
     create_app(TrellisPaintServer())
     assert TASK.task == "3d-paint"
-    assert [s.role for s in TASK.inputs] == ["mesh", "image"]
+    assert [s.role for s in TASK.inputs if s.required] == ["mesh", "image"]
+    assert [s.role for s in TASK.inputs if not s.required] == ["image_left", "image_back", "image_right"]
 
 
 def test_invalid_inputs_are_explained():
@@ -58,3 +59,42 @@ def test_changed_triangle_count_is_rejected():
     mesh = trimesh.creation.box()
     with pytest.raises(GenerationError, match="triangle count"):
         verify_surface(mesh, trimesh.creation.icosphere(subdivisions=1))
+
+
+class _Pred:
+    def __init__(self, feats):
+        self.feats = feats
+
+    def replace(self, feats):
+        return _Pred(feats)
+
+
+class _Sampler:
+    def __init__(self):
+        self.seen = []
+
+    def _inference_model(self, model, x_t, t, cond, neg_cond=None, **kw):
+        self.seen.append((cond.tolist(), neg_cond.tolist()))
+        return _Pred(np.asarray(cond, dtype=float).sum())
+
+
+def test_multi_view_sampler_cycles_views_then_restores():
+    from trellis2_paint_model_server.server import multi_view_sampler
+
+    sampler, cond = _Sampler(), np.array([[1], [2], [3]])
+    with multi_view_sampler(sampler, 3, "stochastic"):
+        for _ in range(4):
+            sampler._inference_model(None, None, 0.5, cond, neg_cond=-cond)
+    assert [c for c, _ in sampler.seen] == [[[1]], [[2]], [[3]], [[1]]]
+    assert [n for _, n in sampler.seen] == [[[-1]], [[-2]], [[-3]], [[-1]]]
+    assert "_inference_model" not in vars(sampler)
+
+
+def test_multi_view_sampler_average_takes_mean_prediction():
+    from trellis2_paint_model_server.server import multi_view_sampler
+
+    sampler, cond = _Sampler(), np.array([[1], [2], [6]])
+    with multi_view_sampler(sampler, 3, "average"):
+        pred = sampler._inference_model(None, None, 0.5, cond, neg_cond=-cond)
+    assert pred.feats == 3
+    assert len(sampler.seen) == 3

@@ -227,6 +227,8 @@ def main() -> None:
     ap.add_argument("--texture", type=int, default=4096)
     ap.add_argument("--refine", action="store_true", help="Hi3D detail pass before reducing")
     ap.add_argument("--paint", action="store_true", help="texture and normal-bake the reduced meshes")
+    ap.add_argument("--paint-views", choices=["front", "stochastic", "average"], default="front",
+                    help="paint from the front view only, or from all four (untested)")
     ap.add_argument("--from", dest="start", choices=list(STEPS), help="redo this step and every step after it")
     args = ap.parse_args()
     out: Path = args.out
@@ -253,8 +255,11 @@ def main() -> None:
     else:
         if not coarse.exists():
             shape_four_view(args.src, out, args.seed, args.octree or 384)
-        # Refine and paint condition on one image; the front view carries the most detail.
+        # Refine conditions on one image; the front view carries the most detail.
         cut = out / "cut_front.png"
+    extra_views = {}
+    if args.paint_views != "front" and not args.single:
+        extra_views = {f"image_{v}": out / f"cut_{v}.png" for v in ("left", "back", "right")}
 
     high = out / "2_hi3d.glb" if args.refine else coarse
     if not high.exists():
@@ -283,7 +288,11 @@ def main() -> None:
                         save(
                             p,
                             *s.generate(
-                                "3d-paint", {"mesh": lows[f], "image": cut}, {"texture_size": args.texture}, args.seed
+                                "3d-paint",
+                                {"mesh": lows[f], "image": cut, **extra_views},
+                                {"texture_size": args.texture}
+                                | ({"views_mode": args.paint_views} if extra_views else {}),
+                                args.seed,
                             ),
                         )
         last = {f: out / f"5_baked{tag}_{f}.glb" for f in faces}

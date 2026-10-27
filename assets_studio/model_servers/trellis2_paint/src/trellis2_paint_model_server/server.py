@@ -1,12 +1,13 @@
 """PBR texturing on an existing surface; no shape generation or simplification."""
 
+import contextlib
 import io
 import json
 import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Iterator, Literal
 
 import numpy as np
 import trimesh
@@ -91,6 +92,14 @@ class Params(BaseModel):
         description="Texture diffusion steps",
         json_schema_extra=ui(ru="Шаги генерации материала"),
     )
+    views_mode: Literal["stochastic", "average"] = Field(
+        default="stochastic",
+        description="With extra views: one view per step in turn, or the average over all views every step",
+        json_schema_extra=ui(ru="Несколько видов: по очереди или среднее"),
+    )
+
+
+EXTRA_VIEWS = ("image_left", "image_back", "image_right")
 
 
 TASK = TaskSpec(
@@ -111,6 +120,16 @@ TASK = TaskSpec(
             mime=["image/png"],
             description="Cut-out reference image (RGBA PNG)",
             labels={"ru": "Исходная картинка с удалённым фоном (RGBA PNG)"},
+        ),
+        *(
+            InputSpec(
+                role=role,
+                mime=["image/png"],
+                required=False,
+                description=f"Optional {role.removeprefix('image_')} view, cut out like the main image",
+                labels={"ru": f"Дополнительный вид ({role.removeprefix('image_')}), без фона"},
+            )
+            for role in EXTRA_VIEWS
         ),
     ),
 )
@@ -172,6 +191,35 @@ def verify_surface(reference: Any, output: Any) -> float:
     if not np.isfinite(worst) or worst > 1e-5:
         raise GenerationError(f"texturing changed the surface (relative error {worst})")
     return worst
+
+
+@contextlib.contextmanager
+def multi_view_sampler(sampler: Any, views: int, mode: str) -> Iterator[None]:
+    """Feeds the flow model one view's condition at a time, as TRELLIS v1's multi-image mode does.
+
+    The model was trained on one image; stochastic cycles the views across steps, average takes the mean velocity
+    over all views each step (one model call per view per step).
+    """
+    if views == 1:
+        yield
+        return
+    original = sampler._inference_model
+    step = 0
+
+    def per_view(model: Any, x_t: Any, t: Any, cond: Any, neg_cond: Any, **kw: Any) -> Any:
+        nonlocal step
+        if mode == "stochastic":
+            i = step % views
+            step += 1
+            return original(model, x_t, t, cond[i : i + 1], neg_cond=neg_cond[i : i + 1], **kw)
+        preds = [original(model, x_t, t, cond[i : i + 1], neg_cond=neg_cond[i : i + 1], **kw) for i in range(views)]
+        return preds[0].replace(feats=sum(p.feats for p in preds) / views)
+
+    sampler._inference_model = per_view
+    try:
+        yield
+    finally:
+        del sampler._inference_model
 
 
 class TrellisPaintServer(ModelServer):
@@ -251,22 +299,33 @@ class TrellisPaintServer(ModelServer):
 
     def generate(self, job: Job) -> list[Output]:
         assert isinstance(job.params, Params)
-        reference, image = read_mesh(job.inputs["mesh"].data), read_image(job.inputs["image"].data)
-        return [self._one(reference, image, seed, job.params) for seed in job.seeds]
+        reference = read_mesh(job.inputs["mesh"].data)
+        images = [read_image(job.inputs["image"].data)]
+        images += [read_image(job.inputs[role].data) for role in EXTRA_VIEWS if role in job.inputs]
+        return [self._one(reference, images, seed, job.params) for seed in job.seeds]
 
-    def _one(self, reference: Any, image: Image.Image, seed: int, params: Params) -> Output:
+    def _run(self, mesh: Any, images: list[Image.Image], seed: int, params: Params) -> Any:
+        """Upstream's run(), with every view's features in the condition instead of one."""
+        import torch
+
+        pipe = self.pipeline
+        images = [pipe.preprocess_image(image) for image in images]
+        mesh = pipe.preprocess_mesh(mesh)
+        torch.manual_seed(seed)
+        cond = pipe.get_cond(images, 512)
+        shape_slat = pipe.encode_shape_slat(mesh, 512)
+        with multi_view_sampler(pipe.tex_slat_sampler, len(images), params.views_mode):
+            tex_slat = pipe.sample_tex_slat(
+                cond, pipe.models["tex_slat_flow_model_512"], shape_slat, {"steps": params.steps}
+            )
+        return pipe.postprocess_mesh(mesh, pipe.decode_tex_slat(tex_slat), 512, params.texture_size)
+
+    def _one(self, reference: Any, images: list[Image.Image], seed: int, params: Params) -> Output:
         import torch
 
         self.peaks.clear()
         try:
-            output = self.pipeline.run(
-                reference,
-                image,
-                seed=seed,
-                resolution=512,
-                texture_size=params.texture_size,
-                tex_slat_sampler_params={"steps": params.steps},
-            )
+            output = self._run(reference, images, seed, params)
         except (torch.cuda.OutOfMemoryError, RuntimeError) as error:
             if is_out_of_memory(error):
                 raise GenerationError("TRELLIS.2 paint ran out of GPU memory") from error
@@ -284,6 +343,8 @@ class TrellisPaintServer(ModelServer):
                 "resolution": 512,
                 "texture_size": params.texture_size,
                 "steps": params.steps,
+                "views": len(images),
+                "views_mode": params.views_mode if len(images) > 1 else None,
                 "surface_error_relative": error,
                 "placement_restored": True,
                 "existing_uv_preserved": getattr(reference.visual, "uv", None) is not None,

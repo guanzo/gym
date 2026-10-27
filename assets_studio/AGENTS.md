@@ -11,7 +11,8 @@ Local image-to-3D pipeline for Mule's assets, on an RTX 5070 Ti (16 GB, sm_120) 
   Never edit the upstream sources; patch behaviour from the fork's server code.
 - One command makes an asset: `python3 scripts/pipeline.py <sheet.png | views_dir> <out_dir> [--faces 7100]`
   (after `gpu-env.sh`, system `python3`). Four-view shape, then reduce, then `final_<faces>.glb`. `--refine` adds the
-  Hi3D detail pass, `--paint` texturing and a normal bake, `--single` takes one image instead of four views. Finished
+  Hi3D detail pass, `--paint` texturing and a normal bake, `--single` takes one image instead of four views, `--paint-views stochastic|average` paints from all
+  four views (untested). Finished
   steps in the out dir are reused; `--from <step>` (cut, shape, refine, reduce, paint, bake) redoes that step and
   everything after it.
 - One model on the GPU at a time. Check `pgrep -af model-server` before starting a run and kill leftovers: a leftover
