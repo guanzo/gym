@@ -43,6 +43,14 @@ Open, in priority order:
   studio (`studio/`, `web/`: job queue, library, 3D preview), never set up here.
 - **Finer four-view shape** (`--octree 512`): cheap test for sharper ship detail.
 - **Quad output for deforming meshes.** Nothing produces quads; characters rely on triangle meshes.
+- **Edit a model by instruction** (Tripo's prompt edit): mesh + marked region + text or an edited render in, that
+  region regenerated. Best candidate VoxHammer (github.com/Nelipot-Lee/VoxHammer, training-free on TRELLIS, 3DV 2026).
+  Code unconfirmed: Nano3D (edited front view, no mask), Vinedresser3D (agentic text), EditFlow3D (TRELLIS.2),
+  Easy3E, 3DMorph. Catches: the edited region is regenerated, so hand work there (eyes, lips) is lost, and it comes
+  from TRELLIS shape, which we rejected for quality. Small exact edits are cheaper done in Blender by instruction.
+- **Smooth-skin heads** (Mule may move humanoid faces from faceted to smooth skin with faceted hair): test four-view
+  shape on Dez's existing sheet (`entities/npcs/dez_calloway/design/head/tripo_v1/`) at 10k-20k faces, skin smooth,
+  hair and beard flat. Started once, stopped by the user before it finished.
 
 Covered: multiview shape input (`scripts/shape_mv.py`).
 
