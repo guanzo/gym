@@ -48,6 +48,15 @@ Open, in priority order:
   Code unconfirmed: Nano3D (edited front view, no mask), Vinedresser3D (agentic text), EditFlow3D (TRELLIS.2),
   Easy3E, 3DMorph. Catches: the edited region is regenerated, so hand work there (eyes, lips) is lost, and it comes
   from TRELLIS shape, which we rejected for quality. Small exact edits are cheaper done in Blender by instruction.
+- **Pixal3D** (Tencent ARC, MIT, github + weights, ComfyUI-native): pixel-aligned image-to-3D, optionally on the
+  TRELLIS.2 backbone, with a low-VRAM mode; multi-view input reportedly added Sep 2026 (unverified). Its paper beats
+  Hunyuan3D-2.1 on its own benchmarks; independent reviews (ComfyUI blog, 3D AI Studio) call it experimental, with
+  occasional artifacts, and rate Hunyuan more consistent. Test against `shape_mv.py` on ship 3 and the boulder before
+  believing either. https://arxiv.org/html/2605.10922v1, https://blog.comfy.org/p/trellis2-and-pixal3d-are-now-native,
+  https://www.3daistudio.com/blog/pixal3d-vs-trellis-2-vs-hunyuan-3d-comparison
+- **StableGen** (Blender addon, GPL-3.0, https://github.com/Zaws77/StableGen): textures an existing mesh in Blender
+  through a ComfyUI backend (SDXL, FLUX.1-dev, Qwen Image Edit). Candidate for painted textures if Mule moves off
+  flat region colours. Use SDXL or other commercially licensed models; FLUX.1-dev weights are non-commercial.
 - **Smooth-skin heads** (Mule may move humanoid faces from faceted to smooth skin with faceted hair): test four-view
   shape on Dez's existing sheet (`entities/npcs/dez_calloway/design/head/tripo_v1/`) at 10k-20k faces, skin smooth,
   hair and beard flat. Started once, stopped by the user before it finished.
