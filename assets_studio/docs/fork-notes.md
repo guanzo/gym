@@ -1,0 +1,84 @@
+# Fork notes (guanzo/gym)
+
+Working notes for running the 3D pipeline on an RTX 5070 Ti (16 GB, Blackwell, sm_120) under WSL2 Ubuntu 26.04,
+for game assets in Mule (stylized sci-fi, Godot 4). Upstream targets an 8 GB RTX 3070 Laptop on NixOS.
+
+Pipeline under test: Hunyuan3D-2.1 shape → Hi3D refine → simplify → TRELLIS.2 paint → normal bake from the Hi3D mesh.
+
+## Porting changes
+
+- No Nix on this machine: run recipes with `just --set gpu env --set cuda env` (or `--set gpu_shell env`), after
+  `source assets_studio/gpu-env.sh` (CUDA 12.9, gcc-14 host compiler, `TORCH_CUDA_ARCH_LIST=12.0`).
+- Ubuntu's CUDA 12.4 has no sm_120; CUDA 12.9 comes from NVIDIA's `wsl-ubuntu` apt repo. gcc 15 is too new for nvcc
+  12.9, hence gcc-14.
+- Torch 2.5 (cu124) has no Blackwell kernels. Servers pinned to it move to torch 2.8 / cu129: `hunyuan3d21`, `hi3d`.
+- `trellis2_paint`: xformers 0.0.32 picks its bundled Hopper FA3 kernel on sm_120 and fails with "invalid argument"
+  in texture sampling. The server now uses flash-attn 2.8.3 (same prebuilt wheel as Hi3D) for dense and sparse
+  attention; `ATTN_BACKEND` / `SPARSE_ATTN_BACKEND` override it.
+- `trellis2_paint` native build reads `TORCH_CUDA_ARCH_LIST` / `MAX_JOBS` from the environment (was fixed 8.6 / 2).
+- WSL memory cap raised to 20 GB of 31 GB: offloaded components wait in RAM, and 8 parallel nvcc jobs hung WSL at
+  10 GB. `gpu-env.sh` defaults `MAX_JOBS` to 4.
+- glibc 2.43 (Ubuntu 26.04) declares `cospi`/`sinpi`/`rsqrt` (and `f` variants) `noexcept`; CUDA 12.9's
+  `crt/math_functions.h` doesn't, so every `.cu` file fails. `gpu-env.sh` points `CUDA_HOME` at a user copy of the
+  toolkit (`~/.cache/assets-studio/cuda-12.9-glibc243`) with `noexcept (true)` added to those six declarations.
+
+## Gaps for general game-asset work
+
+- **Part segmentation.** No way to split a fused mesh into parts (moving pieces, per-part materials, rigid rigs).
+  Candidates: Hunyuan3D-Part (P3-SAM / X-Part), NVIDIA PartField, PartCrafter.
+- **Clean low-poly topology.** Plain decimation is the weakest step (upstream says so). Nothing matches Tripo's
+  low-poly mode at a fixed triangle budget.
+- **Multiview input.** Shape and paint take one image; Mule has front/left/back/right concept views for every asset.
+- **Quad output for deforming meshes.** Nothing produces quads; characters rely on triangle meshes.
+
+## Improvements to try (16 GB)
+
+Clear wins, applied:
+- Higher quality settings than the 8 GB limits: finer Hi3D passes (1024³ / 1536³), larger paint grid and 4K textures.
+- Keep whole models on the GPU instead of phase offload where they fit, for speed.
+
+- Skip random initialisation on load: Hunyuan3D-2.1 and Hi3D build each transformer with random weights and then
+  copy the checkpoint over them. Hunyuan3D-2.1 shape load went from 350 s to 21 s, with identical output. Hi3D load
+  went from 266 s to 16 s; its weights load bit-identical (refine output still varies slightly run to run).
+- Shape only by default in the driver: generated textures smear crisp lines, so hard-surface assets take their look
+  from Mule's zones and tiled detail; painting is opt-in for organic or background assets.
+
+To do:
+- Batch runs: for several assets, run each step for all of them before the next step, so each model loads once
+  per batch instead of once per asset.
+- Paint's time is mostly post-processing (UV layout and texture bake), not sampling; look there if paint matters.
+
+Need testing first:
+- TRELLIS.2's own shape generator vs Hunyuan3D-2.1 shape (newer, MIT, untested upstream because >8 GB). First
+  ship 3 run (single view, 1024 cascade): 6 min, 9.8M faces, 15.9 GB RAM peak; it misread the ship as a pod on
+  legs with no engine boom. The 1536 cascade ran out of VRAM in hole filling with Godot open. Single view only;
+  retry only if it gains a multiview path.
+- Smarter reducers vs plain decimation: on the clean four-view ship 3 shape at 7100 faces, the existing Blender
+  decimate holds window frames and nozzle rings as well as anything tried; MeshLab quadric with planar weighting
+  came out rough, and Taubin smoothing before it didn't help (`scripts/try_reducers.py`). The lumpy panels came from
+  decimating Hi3D's fine surface noise, not from the reducer. Keep decimate; revisit only for UV-preserving cases.
+- Four-view input is required: one view can't place the parts it doesn't show. Hunyuan3D-2mv's preprocessor crops
+  and scales each view on its own, so a tall front view and a long side view disagree on size; the first run came
+  out blobby. Scaling the views together barely changed it. On ship 3, 2mv gets the hidden sides right (engine
+  nozzle, both flanks) where single-view 2.1 invents a wrong back, but it has less surface detail (no window
+  frames). Left/right mapping makes little difference. Hi3D refine on the 2mv shape (7.3 min, 11.4 GB VRAM, 15 GB RAM) adds
+  hull panel lines but not window frames. A 2×2 turnaround sheet
+  (one image generation, cut by `scripts/shape_mv.py`) fixed most of the loss: window frames, landing pads, both
+  hatches and the nozzle face now come through, because the views agree. Shape 102 s, 5.7 GiB VRAM, 14.7 GB RAM.
+  Hi3D on the sheet shape (7.0 min, 14.1 GB VRAM) adds hull panel lines but flattens the engine nozzle face into a
+  disc; 7100-face decimation turns the panels lumpy. Conditioning Hi3D on all four views (`scripts/try_hi3d_mv.py`;
+  stochastic 254 s, average 492 s, 2.5 GiB VRAM, 14.8 GB RAM) didn't bring the nozzle back, and every Hi3D variant
+  softens the window frames the sheet shape had: it rebuilds the surface from a 64³ voxel outline, so fine coarse-mesh
+  detail is lost. For hard-surface assets the four-view shape beats it; skip Hi3D there.
+- Organic test, a boulder from a 2×2 sheet at 3000 faces (`~/asset-runs/boulder_sheet/`): plain, painted, and
+  Hi3D then painted. Hi3D adds pitting and sharper cracks to the high mesh; the reduced shapes look alike, so the gain
+  comes through the normal bake. The user judged Hi3D + paint about 10–15% better than paint alone. Cost: +15 min and
+  13 GB VRAM (the GPU was shared with another app during this run). Use `--refine` for organic assets seen up close;
+  skip it for bulk background scatter.
+- Make-It-Animatable rig vs Tripo's Mixamo rig on a Mule NPC.
+
+## Open questions
+
+- TRELLIS.2 paint downloads an ungated DINOv3 mirror; switch to the official repo once its terms are accepted.
+- Hunyuan3D licence excludes the EU, UK and South Korea; Make-It-Animatable reuses a Hunyuan VAE.
+- Hi3D: flash-attn 2.8.3 and spconv-cu126 prebuilt wheels import on sm_120 (doctor passes); a real run is pending.
