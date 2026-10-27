@@ -19,10 +19,12 @@ monthly users or USD 1,000,000 monthly revenue a separate licence; integrations
 show "Powered by Hi3D 1.0").
 """
 
+import contextlib
 import io
 import logging
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
@@ -256,6 +258,51 @@ def take_turns_on_gpu(pipeline: Any) -> None:
     only()
 
 
+@contextlib.contextmanager
+def no_random_init() -> Iterator[None]:
+    """torch.nn.init fills as no-ops: tensors stay uninitialised until the
+    checkpoint replaces them. Not the meta device: the RoPE frequency buffers
+    are computed at construction and are not in the checkpoint."""
+    import torch
+
+    names = [n for n in dir(torch.nn.init) if n.endswith("_") and not n.startswith("_")]
+    saved = {n: getattr(torch.nn.init, n) for n in names}
+    for n in names:
+        setattr(torch.nn.init, n, lambda tensor, *_, **__: tensor)
+    try:
+        yield
+    finally:
+        for n, f in saved.items():
+            setattr(torch.nn.init, n, f)
+
+
+def transformers_without_init(loader: Any) -> None:
+    """Build each 1.8B transformer without random initialisation and adopt its
+    checkpoint's tensors, cast to the dtypes the model declares. Upstream
+    random-initialises it and then copies the weights in, most of a ~265 s
+    load. The 1024 pass's deferred load goes through the same function."""
+    from safetensors.torch import load_file
+    from sparc3d.models.transformers import (  # pyright: ignore[reportMissingImports]
+        Sparc3DTransformer,
+        Sparc3DTransformerConfig,
+    )
+
+    def load_transformer(root: Path, artifact_name: str) -> Any:
+        if artifact_name not in {"transformer_512", "transformer_1024"}:
+            raise ValueError(f"unsupported transformer artifact {artifact_name!r}")
+        artifact = root / artifact_name
+        config = Sparc3DTransformerConfig.from_dict(loader._read_json(artifact / "config.json"))
+        with no_random_init():
+            model = Sparc3DTransformer(config)
+        declared = model.state_dict()
+        state = load_file(str(artifact / "model.safetensors"), device="cpu")
+        state = {k: v.to(declared[k].dtype) if k in declared else v for k, v in state.items()}
+        model.load_state_dict(state, strict=True, assign=True)
+        return model.eval()
+
+    loader.load_transformer = load_transformer
+
+
 class OutOfGpuMemory(GenerationError):
     """A phase ran out of GPU memory. Not retryable: on the one GPU the same
     input runs out the same way (a retry repeated a 9-minute failure)."""
@@ -314,11 +361,13 @@ class Hi3DServer(ModelServer):
             raise FileNotFoundError(f"Hi3D source not found in {source}; run `just setup`")
         sys.path.insert(0, str(source))
         from sparc3d import Sparc3DPipeline  # pyright: ignore[reportMissingImports]
+        from sparc3d.pipelines import loader  # pyright: ignore[reportMissingImports]
 
         torch.set_grad_enabled(False)  # the SDK runs load() and generate() on one thread
         if not torch.cuda.is_available():
             raise RuntimeError("Hi3D needs a CUDA GPU")
         download()
+        transformers_without_init(loader)
         self._pipeline = Sparc3DPipeline.from_pretrained(
             model_directory(), cache_dir=weights_directory()
         )

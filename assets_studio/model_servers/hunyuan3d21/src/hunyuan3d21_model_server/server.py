@@ -13,10 +13,12 @@ Licence: Tencent Hunyuan 3D 2.1 Community License. It does not apply in the
 EU, the UK and South Korea.
 """
 
+import contextlib
 import io
 import logging
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -187,6 +189,34 @@ def take_turns_on_gpu(pipeline: Any) -> None:
     only()
 
 
+@contextlib.contextmanager
+def dit_without_init(pipelines: Any) -> Iterator[None]:
+    """Build the 3.3B DiT on the meta device and adopt the checkpoint's tensors,
+    memory-mapped. Upstream random-initialises it in fp32 and then copies the
+    weights in: ~145 s of a ~250 s load. Only the DiT: the VAE loads
+    non-strict and the image encoder builds itself from Hugging Face, so meta
+    tensors could survive there; the DiT's strict load catches any."""
+    import torch
+
+    build, torch_load = pipelines.instantiate_from_config, torch.load
+
+    def instantiate(config: Any, **kwargs: Any) -> Any:
+        if not config.get("target", "").endswith(".HunYuanDiTPlain"):
+            return build(config, **kwargs)
+        with torch.device("meta"):
+            model = build(config, **kwargs)
+        strict_load = model.load_state_dict
+        model.load_state_dict = lambda state, strict=True: strict_load(state, strict=strict, assign=True)
+        return model
+
+    pipelines.instantiate_from_config = instantiate
+    torch.load = lambda *args, **kwargs: torch_load(*args, mmap=True, **kwargs)
+    try:
+        yield
+    finally:
+        pipelines.instantiate_from_config, torch.load = build, torch_load
+
+
 class Hunyuan3D21Server(ModelServer):
     model = ModelInfo(
         id="hunyuan3d21",
@@ -216,6 +246,7 @@ class Hunyuan3D21Server(ModelServer):
         if not (source / "hy3dshape/hy3dshape").is_dir():
             raise FileNotFoundError(f"Hunyuan3D-2.1 source not found in {source}; run `just setup`")
         sys.path.insert(0, str(source / "hy3dshape"))
+        import hy3dshape.pipelines  # pyright: ignore[reportMissingImports]
         from hy3dshape.pipelines import (  # pyright: ignore[reportMissingImports]
             Hunyuan3DDiTFlowMatchingPipeline,
         )
@@ -231,9 +262,10 @@ class Hunyuan3D21Server(ModelServer):
         download()
         os.environ["HY3DGEN_MODELS"] = str(models_directory())
         # Loaded to RAM; each part moves to the GPU only while it runs.
-        self._pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            WEIGHTS_REPO, subfolder=SUBFOLDER, device="cpu"
-        )
+        with dit_without_init(hy3dshape.pipelines):
+            self._pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+                WEIGHTS_REPO, subfolder=SUBFOLDER, device="cpu"
+            )
         take_turns_on_gpu(self._pipeline)
         self._cleanup = [FloaterRemover(), DegenerateFaceRemover()]
         self._reducer = FaceReducer()

@@ -5,8 +5,8 @@ export TRELLIS2_SOURCE := cache / "trellis2-source"
 export TRELLIS2_PAINT_WEIGHTS := cache / "trellis2-paint"
 export HF_HUB_DISABLE_TELEMETRY := "1"
 export HF_HUB_DISABLE_XET := "1"
-export ATTN_BACKEND := "xformers"
-export SPARSE_ATTN_BACKEND := "xformers"
+export ATTN_BACKEND := env("ATTN_BACKEND", "flash_attn")
+export SPARSE_ATTN_BACKEND := env("SPARSE_ATTN_BACKEND", "flash_attn")
 export PYTORCH_CUDA_ALLOC_CONF := "expandable_segments:True"
 root := quote(justfile_directory() / "../../..")
 gpu := "/nix/var/nix/profiles/default/bin/nix develop " + root + "#assets-studio-gpu --command"
@@ -18,7 +18,7 @@ default:
 # Separate environment; reuse cached native wheels, build them only if absent.
 setup:
     {{ gpu }} uv sync --extra test
-    {{ cuda }} env TORCH_CUDA_ARCH_LIST=8.6 MAX_JOBS=2 uv run --no-sync python -m trellis2_paint_model_server.setup_native
+    {{ cuda }} env TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-8.6}" MAX_JOBS="${MAX_JOBS:-2}" uv run --no-sync python -m trellis2_paint_model_server.setup_native
 
 # Download only the 512 texture transformer, encoder, decoder and DINOv3 (~5.5 GB).
 download:
