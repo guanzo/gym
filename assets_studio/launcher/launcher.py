@@ -58,6 +58,7 @@ RECIPES = {
     "htd_refine": "htd_refine",
     "prompthmr": "prompthmr",
     "animation_tools": "animation_tools",
+    "mule_pipeline": "mule_pipeline",
     "sam2": "sam2",
     "paint21": "hunyuan_paint21",
     "voice": "xtts",

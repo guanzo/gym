@@ -2,10 +2,11 @@
 
 A 7B image transformer reading a Qwen3-VL 8B encoder, with a VAE that has an
 alpha channel: images with real transparency, legible text, native 2K, and
-editing in words ("make the lantern blue"). On an 8 GB card the transformer
-runs as GGUF Q8 (practically lossless) and both big models are streamed to
-the GPU block by block, their blocks kept on disk rather than in RAM, as in
-the FLUX server. Quality over speed was the explicit choice.
+editing in words ("make the lantern blue"). The transformer runs as GGUF Q8
+(practically lossless) and both big models are streamed to the GPU block by
+block: the encoder from disk, the transformer from pinned RAM by default
+(QWEN_IMAGE_TRANSFORMER picks disk, ram or gpu). Quality over speed was the
+explicit choice.
 
 The weights are under the Qwen Research License: research and other
 non-commercial use.
@@ -14,6 +15,7 @@ non-commercial use.
 import contextlib
 import gc
 import logging
+import os
 from collections.abc import Iterator
 from typing import Any, Literal
 
@@ -105,6 +107,21 @@ EDIT_SIZES = {"1K": 1024, "2K": 2048}
 # all steps: ~0.5 MB per token. At 1K that is ~2.6 GB; at 2K the condition
 # alone is ~20k tokens (~10 GB), more than the card: 2K edits recompute it.
 KV_CACHE_SIZES = {"1K"}
+
+# Where the transformer (7.6 GB) lives between uses. "disk" streams it from
+# the offload store each step and fits an 8 GB card with little RAM; "ram"
+# streams it from pinned RAM, overlapped with compute; "gpu" keeps it resident.
+TRANSFORMER_PLACEMENTS = ("disk", "ram", "gpu")
+DEFAULT_TRANSFORMER_PLACEMENT = "ram"
+
+
+def transformer_placement() -> str:
+    placement = os.environ.get("QWEN_IMAGE_TRANSFORMER", DEFAULT_TRANSFORMER_PLACEMENT)
+    if placement not in TRANSFORMER_PLACEMENTS:
+        raise ValueError(
+            f"QWEN_IMAGE_TRANSFORMER={placement!r}; expected one of {TRANSFORMER_PLACEMENTS}"
+        )
+    return placement
 
 
 class TextToImageParams(BaseModel):
@@ -255,8 +272,8 @@ class QwenImageServer(ModelServer):
         details={
             "transformer": "GGUF Q8_0 (unsloth/Qwen-Image-2.1-GGUF), practically lossless",
             "text encoder": "bf16, without its unused output head (~16.3 GB)",
-            "offloading": "both models streamed from RAM in 3 groups (offload store ~26 GB)",
-            "GPU": "8 GB card",
+            "offloading": "encoder streamed from disk; transformer per QWEN_IMAGE_TRANSFORMER",
+            "GPU": "16 GB card (RTX 5070 Ti); disk placement fits 8 GB",
         },
     )
     tasks = TASKS
@@ -317,16 +334,22 @@ class QwenImageServer(ModelServer):
         # halves share one storage, which safetensors cannot write to the store.
         separate_shared_storage(transformer)
         decode_stray_gguf(transformer, torch.bfloat16)
-        # Offloaded before the encoder is loaded, so the two never sit in RAM
-        # together. Group offload moves whole blocks with .to(); accelerate's
-        # model and sequential offload cannot move GGUF parameters.
-        transformer.enable_group_offload(
-            onload_device=gpu,
-            offload_device=cpu,
-            offload_type="block_level",
-            num_blocks_per_group=1,
-            offload_to_disk_path=str(store / "transformer"),
-        )
+        placement = transformer_placement()
+        logger.info("transformer placement: %s", placement)
+        if placement == "gpu":
+            transformer.to(gpu)
+        else:
+            # Group offload moves whole blocks with .to(); accelerate's model
+            # and sequential offload cannot move GGUF parameters. From RAM the
+            # next block is copied on a side stream while the current one runs.
+            transformer.enable_group_offload(
+                onload_device=gpu,
+                offload_device=cpu,
+                offload_type="block_level",
+                num_blocks_per_group=1,
+                use_stream=placement == "ram",
+                offload_to_disk_path=str(store / "transformer") if placement == "disk" else None,
+            )
         pipeline = QwenImage21Pipeline.from_pretrained(
             base, transformer=transformer, torch_dtype=torch.bfloat16
         )

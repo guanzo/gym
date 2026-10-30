@@ -13,7 +13,8 @@ export HF_HUB_DISABLE_TELEMETRY := "1"
 # A 1024³ pass peaks within a few hundred MB of 8 GB: no fragmentation.
 export PYTORCH_CUDA_ALLOC_CONF := "expandable_segments:True"
 
-gpu_shell := "nix develop " + quote(justfile_directory() / "../../..") + "#assets-studio-gpu --command"
+# Without Nix: ASSETS_STUDIO_GPU_SHELL=env, after sourcing gpu-env.sh.
+gpu_shell := env("ASSETS_STUDIO_GPU_SHELL", "nix develop " + quote(justfile_directory() / "../../..") + "#assets-studio-gpu --command")
 
 # Show the available commands
 default:

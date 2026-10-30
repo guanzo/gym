@@ -21,6 +21,7 @@ from qwen_image_model_server.server import (
     finished,
     full_prompt,
     separate_shared_storage,
+    transformer_placement,
 )
 
 from model_server_sdk import GenerationError, InputData, Job, create_app
@@ -275,3 +276,22 @@ def test_other_errors_are_not_swallowed() -> None:
     pipeline = _Pipeline(fail=RuntimeError("shape mismatch"))
     with pytest.raises(RuntimeError, match="shape mismatch"):
         _server(pipeline).generate(_job("text-to-image", TextToImageParams()))
+
+
+def test_transformer_streams_from_ram_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("QWEN_IMAGE_TRANSFORMER", raising=False)
+    assert transformer_placement() == "ram"
+
+
+@pytest.mark.parametrize("placement", ["disk", "ram", "gpu"])
+def test_transformer_placement_can_be_overridden(
+    monkeypatch: pytest.MonkeyPatch, placement: str
+) -> None:
+    monkeypatch.setenv("QWEN_IMAGE_TRANSFORMER", placement)
+    assert transformer_placement() == placement
+
+
+def test_unknown_transformer_placement_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QWEN_IMAGE_TRANSFORMER", "vram")
+    with pytest.raises(ValueError, match="QWEN_IMAGE_TRANSFORMER"):
+        transformer_placement()

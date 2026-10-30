@@ -1,0 +1,24 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# GPU-free itself: it runs scripts/pipeline.py, which starts and stops the GPU servers in turn.
+
+# Show the available commands
+default:
+    @just --justfile {{ justfile() }} --list
+
+# Serve on 127.0.0.1:9140 (override with --port)
+[positional-arguments]
+serve *args:
+    cd ../.. && source gpu-env.sh && uv run --no-sync mule-pipeline-server "$@"
+
+# Lives in the studio workspace: its environment is the workspace one
+setup:
+    cd ../.. && uv sync
+
+# The pipeline needs the hunyuan3d21, hi3d, animation_tools and trellis2_paint environments
+doctor:
+    ls -d ~/.cache/assets-studio/venvs/{hunyuan3d21,hi3d,animation_tools,trellis2_paint}
+
+# Unit tests (a stand-in pipeline, no GPU)
+test:
+    cd ../.. && uv run pytest -q tests/test_mule_pipeline_server.py

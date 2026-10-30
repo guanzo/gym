@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -14,6 +14,7 @@ members = [
     "assets-studio-workspace",
     "fake-model-server",
     "model-server-sdk",
+    "mule-pipeline-server",
 ]
 
 [[package]]
@@ -104,6 +105,7 @@ dependencies = [
     { name = "assets-studio-processing" },
     { name = "fake-model-server" },
     { name = "model-server-sdk" },
+    { name = "mule-pipeline-server" },
 ]
 
 [package.dev-dependencies]
@@ -122,6 +124,7 @@ requires-dist = [
     { name = "assets-studio-processing", editable = "asset_processing" },
     { name = "fake-model-server", editable = "model_servers/fake" },
     { name = "model-server-sdk", editable = "model_server_sdk" },
+    { name = "mule-pipeline-server", editable = "model_servers/mule_pipeline" },
 ]
 
 [package.metadata.requires-dev]
@@ -610,6 +613,17 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 provides-extras = ["images", "video"]
+
+[[package]]
+name = "mule-pipeline-server"
+version = "1.0.0"
+source = { editable = "model_servers/mule_pipeline" }
+dependencies = [
+    { name = "model-server-sdk" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "model-server-sdk", editable = "model_server_sdk" }]
 
 [[package]]
 name = "nodeenv"

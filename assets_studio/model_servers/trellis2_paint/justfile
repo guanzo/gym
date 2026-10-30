@@ -9,8 +9,9 @@ export ATTN_BACKEND := env("ATTN_BACKEND", "flash_attn")
 export SPARSE_ATTN_BACKEND := env("SPARSE_ATTN_BACKEND", "flash_attn")
 export PYTORCH_CUDA_ALLOC_CONF := "expandable_segments:True"
 root := quote(justfile_directory() / "../../..")
-gpu := "/nix/var/nix/profiles/default/bin/nix develop " + root + "#assets-studio-gpu --command"
-cuda := "/nix/var/nix/profiles/default/bin/nix develop " + root + "#assets-studio-cuda --command"
+# Without Nix: ASSETS_STUDIO_GPU_SHELL=env, after sourcing gpu-env.sh.
+gpu := env("ASSETS_STUDIO_GPU_SHELL", "/nix/var/nix/profiles/default/bin/nix develop " + root + "#assets-studio-gpu --command")
+cuda := env("ASSETS_STUDIO_GPU_SHELL", "/nix/var/nix/profiles/default/bin/nix develop " + root + "#assets-studio-cuda --command")
 
 default:
     @just --justfile {{ justfile() }} --list

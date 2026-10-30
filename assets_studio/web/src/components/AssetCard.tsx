@@ -6,16 +6,19 @@ export function AssetCard({
   asset,
   selected = false,
   onClick,
+  onDoubleClick,
 }: {
   asset: Asset;
   selected?: boolean;
   onClick: () => void;
+  onDoubleClick?: (() => void) | undefined;
 }) {
   return (
     <button
       class={`card${selected ? " selected" : ""}`}
       aria-pressed={selected}
       onClick={onClick}
+      onDblClick={onDoubleClick}
     >
       <span class="thumb">
         <AssetThumb asset={asset} />

@@ -6,6 +6,7 @@ import { AssetActions } from "../components/AssetActions";
 import { AssetCard } from "../components/AssetCard";
 import { AssetPreview } from "../components/AssetPreview";
 import { AssetThumb } from "../components/AssetThumb";
+import { ImageViewer } from "../components/ImageViewer";
 import { Provenance } from "../components/Provenance";
 import { assetName, bytes, kindLabel, time } from "../format";
 import { go, hrefLibrary } from "../state/router";
@@ -224,6 +225,7 @@ export function LibraryPage({ selectedId }: { selectedId: string | null }) {
   const selected = selectedId ? assetById(selectedId) : undefined;
   const position = selectedId ? shown.indexOf(selectedId) : -1;
   const viewer = view === "viewer";
+  const [fullSize, setFullSize] = useState<Asset | null>(null);
 
   // Where the viewer is, ahead of rendering: quick key presses add up.
   const at = useRef<string | null | undefined>(selectedId);
@@ -388,10 +390,16 @@ export function LibraryPage({ selectedId }: { selectedId: string | null }) {
                   asset={asset}
                   selected={asset.id === selectedId}
                   onClick={() => go(hrefLibrary(asset.id))}
+                  onDoubleClick={
+                    asset.kind === "image" ? () => setFullSize(asset) : undefined
+                  }
                 />
               ))}
             </div>
             {more}
+            {fullSize && (
+              <ImageViewer asset={fullSize} onClose={() => setFullSize(null)} />
+            )}
           </>
         )}
       </div>

@@ -45,6 +45,23 @@ The 7B transformer and 8B Qwen3-VL encoder total about 31 GB in bf16.
 
 Run alone: it does not fit alongside other heavy servers.
 
+## On the 16 GB fork machine (RTX 5070 Ti, 32 GB WSL RAM)
+
+`QWEN_IMAGE_TRANSFORMER` sets where the transformer waits between steps: `ram` (default here), `disk` (the 8 GB
+setup above) or `gpu`. The encoder always streams from disk; it runs once per request.
+
+1K edit, 8 steps, second request on a loaded server (`scripts/bench_qwen_image.py`):
+
+| | per step | whole request |
+| --- | --- | --- |
+| `disk` | 3.9 s | 283 s |
+| `ram` | 1.2 s | 53 s |
+
+- `ram` pins ~7.6 GB of WSL RAM while the server is loaded.
+- `gpu` needs ~15 GB at peak and fails beside Godot or Blender windows (out of memory in the VAE decode).
+- Tried and rejected: prefetching the encoder's disk blocks on a side stream. It pinned every block it read, filled
+  RAM; a run that takes ~3 min had not finished after 12.
+
 ## Integration findings
 
 - Diffusers supports the model only on main; commit `578c9b2` is pinned.
