@@ -97,6 +97,12 @@ Local image-to-3D pipeline for Mule's assets, on an RTX 5070 Ti (16 GB, sm_120) 
   minor-version compatibility on older host drivers.
 - P3-SAM: `cd /opt/seg/src/Hunyuan3D-Part/P3-SAM/demo && python /opt/remote/p3sam_run.py <mesh> <out>` (`venv seg seg`);
   upstream `auto_mask.py` drops `--prompt_bs` and runs out of memory on 24 GB.
+- Dressed figure on a pod: `scripts/garment_pod.sh <run_name> <views_dir> [faces]` runs `pipeline.py --paint --paint-views average` (4.8 min on an L40). The `gen` pull is most of the pod's time: 813 s, against 99 s for `paint`.
+- Four-view shape on a pod: `scripts/shape_pod.sh <run_name> <views_dir> [seed...]` (about 80 s per seed, 5.7 GB VRAM). The
+  `gen` group took 10 minutes to pull on a community pod, so judge the early check by that. Output: `~/asset-runs/<run_name>/`.
+- Turnaround restyle on a pod: `scripts/klein_pod.sh <run_name> <views_dir> <prompt.txt> [seed...]` runs FLUX 3 Klein on each view
+  with that view as its only reference; a second reference pulls every output to that image's angle. Klein is gated and pods have no HF token, so its
+  weights live in the R2 `klein` group, packed once by `scripts/klein_upload.sh`.
 - Always `pod.py down` when finished; `pod.py status` shows spend.
 - Paid pod scripts: `timeout` on every step, `trap 'python3 runpod/pod.py down' EXIT`, and check progress a few minutes
   in. Use `up --bare` plus `PULL='<groups>' bash /opt/remote/bootstrap.sh` to pull only the groups needed. Move inputs

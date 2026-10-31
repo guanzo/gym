@@ -8,6 +8,7 @@ text encoder (8.9 GB) and the transformer (6.3 GB) never sit there together.
 """
 
 import argparse
+import os
 import time
 from pathlib import Path
 
@@ -33,7 +34,7 @@ def main() -> None:
     refs = [Image.open(p).convert("RGB") for p in args.refs]
 
     started = time.perf_counter()
-    weights = Path(snapshot_download(REPO, allow_patterns=["*.json", "text_encoder/*", "vae/*", "variants/fp8r/*"]))
+    weights = Path(os.environ.get("KLEIN_WEIGHTS") or snapshot_download(REPO, allow_patterns=["*.json", "text_encoder/*", "vae/*", "variants/fp8r/*"]))
     transformer = Flux3Transformer2DModel.from_single_file(
         str(weights / "variants/fp8r/model.safetensors"),
         quantization_config=BFLQuantizationConfig(compute_dtype=torch.bfloat16),

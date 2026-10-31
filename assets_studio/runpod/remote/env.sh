@@ -21,6 +21,7 @@ declare -A GROUP_PATHS=(
   [paint]="$SEG/cache/venvs/trellis2_paint $SEG/cache/trellis2-source $SEG/cache/trellis2-paint $SEG/cache/trellis2-paint-native"
   [tools]="$SEG/cache/venvs/animation_tools $SEG/cache/blender"
   [segvigen]="$SEG/src/SegviGen $SEG/hf-trellis2"  # runs in the paint venv; needs the paint group
+  [klein]="$SEG/hf-klein"  # gated weights; pods have no HF token, so packed by scripts/klein_upload.sh
 )
 
 venv() { source "$SEG/venvs/$1/bin/activate"; export HF_HOME=$SEG/hf-$2; }
