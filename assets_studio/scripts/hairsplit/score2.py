@@ -1,14 +1,15 @@
 """Hair and facial-hair overlap (area-weighted IoU) per method per head; beard and moustache count as one part."""
 import numpy as np
-from hs import ROOT, HAIR, BEARD, MOUS, HAT, heads, mesh, load
-PARTS = {"hair": [HAIR], "facial": [BEARD, MOUS], "hat": [HAT]}
+from hs import ROOT, BENCH, HAIR, BEARD, MOUS, HAT, CLOTH, SHOES, heads, mesh, load
+PARTS = {"cloth": [CLOTH]} if BENCH == "cloth" else {"hair": [HAIR], "facial": [BEARD, MOUS], "hat": [HAT]}
 def iou(key, lab, area, ks):
     a, b = np.isin(key, ks), np.isin(lab, ks); u = area[a | b].sum()
     return area[a & b].sum() / u if u else None
 H = [h for h in heads() if (ROOT / h / "key.npy").exists()]
 rows = {}
 for h in H:
-    m = mesh(h); area = m.area_faces; key = load(h, "key")
+    m = mesh(h); area = m.area_faces.copy(); key = load(h, "key")
+    if BENCH == "cloth": area[key == SHOES] = 0  # shoes are neither skin nor garment here
     for f in sorted((ROOT / h / "out").glob("*.npy")):
         if "_v" in f.stem: continue
         lab = np.load(f)

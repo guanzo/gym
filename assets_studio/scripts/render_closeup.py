@@ -43,13 +43,13 @@ for spec in args[1:]:
     pts = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
     lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
     size = (hi - lo).length / 2
-    ctr = (lo + hi) / 2; ctr.z = lo.z + (hi.z - lo.z) * 0.68
+    ctr = (lo + hi) / 2; ctr.z = lo.z + (hi.z - lo.z) * float(os.environ.get("CLOSEUP_AIM", 0.68))
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam); sc.camera = cam
     cam.data.lens = 85
     for v, (az, el) in views.items():
         a, e = math.radians(az), math.radians(el)
         d = Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)))
-        cam.location = ctr + d * size * 3.2
+        cam.location = ctr + d * size * float(os.environ.get("CLOSEUP_DIST", 3.2))
         cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = f"{out}/{name}_{v}.png"
         bpy.ops.render.render(write_still=True)

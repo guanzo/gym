@@ -196,3 +196,23 @@ Need testing first:
 - Tried and rejected: requiring all seeds to agree before protecting hat (side panels paint over the brim); any-seed
   hair without the ear check; always-on projection offset search; a convex-hull depth rule for hat openings (missed
   most of the hole, mislabelled brims and scarves).
+
+## Clothes split bench (skin vs. garment)
+- Ten dressed figures, user-approved keys. Worst-outfit overlap with the key:
+
+| Method | Skin | Cloth | Shoes |
+|---|---|---|---|
+| combo (three SegviGen seeds + colour cut + ankle rule) | 0.80 | 0.97 | 0.89 |
+| seed vote | 0.66 | 0.82 | 0.00 |
+| game's hue cut (skin column unfair: it has no hair class) | 0.44 | 0.87 | 0.00 |
+| label projection | 0.42 | 0.84 | 0.30 |
+
+- Keys and combo both use the mesh's paint, so combo's lead is partly built in; every seed-only result is independent.
+- Single seeds are unreliable: `denim_f` shorts ran down the thigh on two of three seeds, and one seed called
+  `flight_f`'s face hair. Combo fixes both. Its worst case is `wrap_top_f`: the midriff gap closes, because cream
+  trousers sit too close to pale skin for colour.
+- Shoes come out as skin, cloth or hair depending on colour, so everything below the ankle is called shoes. Trouser
+  hems that reach below it become shoes too.
+- Thirty SegviGen runs took about 50 minutes at 90 seconds each after the first; the 3000 s limit nearly hit.
+- SAM 3 not run here: it renders clay, so it can't see paint, and it was far the worst on hair.
+

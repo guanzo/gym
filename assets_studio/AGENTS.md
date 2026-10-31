@@ -115,3 +115,8 @@ Local image-to-3D pipeline for Mule's assets, on an RTX 5070 Ti (16 GB, sm_120) 
 - `combo.py` is the best method. Rule changes must be generic and checked on every head; approved heads should not move.
   Draft keys come from combo, so combo scores 1.00 on unedited keys: say so when reporting.
 - `rekey.py` overwrites a key; back it up first.
+- `BENCH=cloth` runs the skin-vs-clothes set in `~/asset-runs/cloth_split/`. Keys are approved. Best method is
+  `cloth_combo.py` (run with `py_cut.sh`, after `segvigen_pod.sh` and `import_sv.py`): the SegviGen seeds replace the
+  projection as the prior of the colour cut. Judge by bare skin as well as cloth, because cloth area hides errors.
+  Keys and combo share the same paint, so its scores run high. `wrap_top_f`'s key has a hand-restored midriff gap:
+  never rerun `cloth_key.py` on it.

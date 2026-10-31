@@ -2,15 +2,19 @@
 # Inputs per head: <head>/1_shape.glb and $TESTSET/<head>/labels_front.png. Inputs and outputs go through R2; the pod
 # always goes down (trap), and every step has a timeout. Then: py.sh import_sv.py <head>.
 HEADS="$*"; [ -n "$HEADS" ] || { echo "usage: segvigen_pod.sh <head>..."; exit 1; }
-T=${TESTSET:-/mnt/e/workspace/mule/worktrees/new-npc/.local/hair_look/testset}; R=~/asset-runs/hair_split
+# BENCH=cloth takes outfits from ~/asset-runs/cloth_split/ and each one's front label image.
+if [ "$BENCH" = cloth ]; then T=${TESTSET:-/mnt/e/workspace/mule/worktrees/new-npc/.local/cloth_look/testset}; R=~/asset-runs/cloth_split; L=label_front.png
+else T=${TESTSET:-/mnt/e/workspace/mule/worktrees/new-npc/.local/hair_look/testset}; R=~/asset-runs/hair_split; L=labels_front.png; fi
+export SV_ROOT=$R
+for h in $HEADS; do [ -f $R/$h/1_shape.glb ] && [ -f $T/$h/$L ] || { echo "missing inputs for $h"; exit 1; }; done
 set -a; . ~/.config/secrets.env; set +a
-rm -rf /tmp/svin; mkdir -p /tmp/svin; for h in $HEADS; do cp $R/$h/1_shape.glb /tmp/svin/$h.glb; cp $T/$h/labels_front.png /tmp/svin/$h.png; done
+rm -rf /tmp/svin; mkdir -p /tmp/svin; for h in $HEADS; do cp $R/$h/1_shape.glb /tmp/svin/$h.glb; cp $T/$h/$L /tmp/svin/$h.png; done
 cp ~/workspace/gym/assets_studio/runpod/remote/segvigen_run.py /tmp/svin/
 cat > /tmp/r2.py <<'PY'
 import boto3, os, sys, glob
 s3 = boto3.client("s3", endpoint_url="https://65a97664959c6fec29dca9f3ef328983.r2.cloudflarestorage.com", region_name="auto",
     aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"], aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"])
-B = "guanzo"; R = os.path.expanduser("~/asset-runs/hair_split")
+B = "guanzo"; R = os.environ["SV_ROOT"]
 if sys.argv[1] == "up":
     for p in ("runpod/tmp/svin/", "runpod/tmp/svout/"):
         for o in s3.list_objects_v2(Bucket=B, Prefix=p).get("Contents", []): s3.delete_object(Bucket=B, Key=o["Key"])

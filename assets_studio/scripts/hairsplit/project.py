@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 import hs
 
-T = Path("/mnt/e/workspace/mule/worktrees/new-npc/.local/hair_look/testset")
+T = hs.TESTSET
 NC = len(hs.CLASSES)
 
 
@@ -43,6 +43,8 @@ def classes(rgb):
     lab[col & (h >= 25) & (h < 75)] = hs.LIPS
     lab[col & (h >= 75) & (h < 170)] = hs.BROW
     lab[col & (h >= 170) & (h < 290)] = hs.BEARD
+    if hs.BENCH == "cloth":  # cloth sheets: blue is cloth, dark grey shoes, red hair
+        lab = np.select([lab == hs.BEARD, lab == hs.HAT, lab == hs.HAIR], [hs.CLOTH, hs.SHOES, hs.HAIR], hs.SKIN).astype(np.int8)
     return lab
 
 

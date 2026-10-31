@@ -3,14 +3,22 @@
 mesh.obj is the shared input, key.npy the answer key, out/<method>.npy each method's labels; all hold one class per
 face of mesh.obj.
 """
-import colorsys
+import colorsys, os
 from pathlib import Path
 import numpy as np, trimesh
 
-ROOT = Path.home() / "asset-runs/hair_split"
-CLASSES = ["skin", "hair", "beard", "moustache", "brow", "lips", "hat"]
+# BENCH=cloth switches to the skin-vs-cloth set: dressed figures in ~/asset-runs/cloth_split/<outfit>/.
+BENCH = os.environ.get("BENCH", "hair")
+TESTSET = Path("/mnt/e/workspace/mule/worktrees/new-npc/.local") / ("cloth_look" if BENCH == "cloth" else "hair_look") / "testset"
 SKIN, HAIR, BEARD, MOUS, BROW, LIPS, HAT = range(7)
-SHOW = np.array([(165, 165, 160), (205, 40, 40), (40, 60, 215), (150, 60, 220), (40, 190, 40), (240, 210, 20), (240, 140, 30)], np.uint8)
+CLOTH, SHOES = 7, 8
+if BENCH == "cloth":
+    ROOT = Path.home() / "asset-runs/cloth_split"
+else:
+    ROOT = Path.home() / "asset-runs/hair_split"
+CLASSES = ["skin", "hair", "beard", "moustache", "brow", "lips", "hat", "cloth", "shoes"]
+SHOW = np.array([(165, 165, 160), (205, 40, 40), (40, 60, 215), (150, 60, 220), (40, 190, 40), (240, 210, 20), (240, 140, 30),
+                 (40, 150, 200), (90, 60, 40)], np.uint8)
 
 
 def heads():
