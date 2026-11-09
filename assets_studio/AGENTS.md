@@ -49,8 +49,8 @@ Local image-to-3D pipeline for Mule's assets, on an RTX 5070 Ti (16 GB, sm_120) 
 ## Things that trip agents up
 
 - From Windows: run WSL scripts as `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash /mnt/c/.../script.sh`; inline quoting
-  through `wsl.exe bash -c` breaks easily. Edit files via `\\wsl.localhost\Ubuntu\home\guanzo\...`.
-- Never run `uv run` from Windows on a `\\wsl.localhost` path: it builds a Windows `.venv` inside the repo. Use a WSL
+  through `wsl.exe bash -c` breaks easily. Edit files via `\\wsl$\Ubuntu\home\guanzo\...`.
+- Never run `uv run` from Windows on a `\\wsl$` path: it builds a Windows `.venv` inside the repo. Use a WSL
   `python3` or the server's venv.
 - Hunyuan3D and Hi3D build transformers with random init before loading weights; that cost minutes per load. The
   servers skip it (`dit_without_init`, `no_random_init`). Hi3D can't use the meta device: its RoPE buffers are
@@ -65,7 +65,7 @@ Local image-to-3D pipeline for Mule's assets, on an RTX 5070 Ti (16 GB, sm_120) 
   is the target, not an optional extra. That includes the refine step: upstream Hi3D sees one image and invents the
   sides it doesn't show.
 - Meshes from different generators come out in different orientations; render from all six axes before judging.
-- Media viewer can't open `\\wsl.localhost` paths; copy outputs to a Windows folder first.
+- Media viewer can't open `\\wsl$` paths; copy outputs to a Windows folder first.
 - Blender for headless renders: `~/.cache/assets-studio/blender/blender-4.5.15-linux-x64/blender -b -P ...`; the
   EGL/ZINK errors it prints are harmless with the Workbench engine.
 - Pixal3D lives in its own `pixal3d` venv (a copy of `trellis2_paint` plus its requirements and natten built for
