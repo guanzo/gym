@@ -17,6 +17,9 @@ Local image-to-3D pipeline for Mule's assets, on an RTX 5070 Ti (16 GB, sm_120) 
   everything after it.
 - One model on the GPU at a time. Check `pgrep -af model-server` before starting a run and kill leftovers: a leftover
   server answers the next run's health polls with its old state.
+- `pipeline.py` re-runs itself under `jobq run` (the machine's heavy-work gate) when `jobq` is on PATH, so it may wait
+  before starting. Inside a queued job, on a pod, or with `ASSETS_STUDIO_NO_GATE=1` it runs bare. The first run of a
+  new command books a small guess; if it dies out of memory, pass the real size to `jobq run`.
 - WSL RAM is capped (`.wslconfig`); offloaded models wait in RAM. Don't run two heavy jobs at once.
 
 ## Workflow

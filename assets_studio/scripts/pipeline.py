@@ -215,6 +215,17 @@ STEPS = {
 }
 
 
+def gate_first(title: str) -> None:
+    """Re-run under the machine's heavy-work gate so a run waits for room. Skipped inside a queued job (it already
+    holds the machine), on pods (no jobq), or with ASSETS_STUDIO_NO_GATE=1."""
+    if os.environ.get("JOBQ_JOB") or os.environ.get("ASSETS_STUDIO_GATED") or os.environ.get("ASSETS_STUDIO_NO_GATE"):
+        return
+    if not shutil.which("jobq"):
+        return
+    os.environ["ASSETS_STUDIO_GATED"] = "1"
+    os.execvp("jobq", ["jobq", "run", "--title", f"3D pipeline: {title}", "--", sys.executable, *sys.argv])
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("src", type=Path, help="2x2 turnaround sheet, dir of ref_*.png, or one image with --single")
@@ -232,6 +243,7 @@ def main() -> None:
     ap.add_argument("--from", dest="start", choices=list(STEPS), help="redo this step and every step after it")
     args = ap.parse_args()
     out: Path = args.out
+    gate_first(out.name)
     out.mkdir(parents=True, exist_ok=True)
     if args.start:
         names = list(STEPS)
