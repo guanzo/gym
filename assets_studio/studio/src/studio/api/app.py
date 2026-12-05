@@ -43,7 +43,8 @@ _EVENT_TICK_S = 1.0
 _MAX_WAIT_S = 600.0
 # The studio serves only this machine. Checking Host defeats DNS rebinding: a
 # web page cannot talk to the API through a hostname that resolves to 127.0.0.1.
-LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+# *.localhost always resolves to loopback, so the local-sites name router (assets.localhost) is as safe.
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]", "*.localhost")
 
 
 def create_app(
