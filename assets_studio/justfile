@@ -64,7 +64,7 @@ studio *args:
     uv run python -m studio "$@"
 
 # Start model servers when the studio has jobs for them, stop them after
-# (needs `source gpu-env.sh` for the servers' environment; pm2 does this)
+# (servers need `source gpu-env.sh` and ASSETS_STUDIO_GPU_SHELL=env, as in the pm2 entry)
 [positional-arguments]
 launcher *args:
     cargo build --release --quiet --manifest-path launcher/Cargo.toml
