@@ -22,6 +22,7 @@ check:
     uv run ruff check .
     uv run pyright
     uv run lint-imports
+    @just --justfile {{ source_file() }} launcher-check
     @just --justfile {{ source_file() }} web-build  # the browser walkthrough tests the current UI
     uv run pytest -q
     @just --justfile {{ source_file() }} check-sdk-py311
@@ -63,9 +64,16 @@ studio *args:
     uv run python -m studio "$@"
 
 # Start model servers when the studio has jobs for them, stop them after
+# (needs `source gpu-env.sh` for the servers' environment; pm2 does this)
 [positional-arguments]
 launcher *args:
-    uv run python launcher/launcher.py "$@"
+    cargo build --release --quiet --manifest-path launcher/Cargo.toml
+    launcher/target/release/assets-launcher "$@"
+
+# Build the launcher (the tests run this binary) and lint it
+launcher-check:
+    cargo clippy --release --manifest-path launcher/Cargo.toml -- -D warnings
+    cargo build --release --quiet --manifest-path launcher/Cargo.toml
 
 # Separate editor and saved job graphs, http://127.0.0.1:9001
 [positional-arguments]

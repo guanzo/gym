@@ -38,18 +38,18 @@ ignore = ["S101", "ANN401", "RUF001", "RUF002", "RUF003"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "flow/tests"]
-pythonpath = ["tests", "launcher"]
+pythonpath = ["tests"]
 addopts = "-ra"
 
 [tool.pyright]
-include = ["asset_processing/src", "studio/src", "model_server_sdk/src", "model_servers/fake/src", "model_servers/mule_pipeline/src", "launcher", "agent_tools", "flow/src", "tests"]
+include = ["asset_processing/src", "studio/src", "model_server_sdk/src", "model_servers/fake/src", "model_servers/mule_pipeline/src", "agent_tools", "flow/src", "tests"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 executionEnvironments = [
   { root = "asset_processing/src", pythonVersion = "3.11" },
   { root = "model_server_sdk/src", pythonVersion = "3.11" },
   { root = "flow/src", pythonVersion = "3.12" },
-  { root = "tests", extraPaths = ["tests", "launcher"], reportPrivateUsage = false },
+  { root = "tests", extraPaths = ["tests"], reportPrivateUsage = false },
 ]
 
 [tool.importlinter]

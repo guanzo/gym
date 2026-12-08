@@ -90,7 +90,7 @@ cd model_servers && just test   # each server's own tests (no GPU)
 
 Saved job graphs: [`studio flow`](flow/README.md), a separate editor on
 `http://127.0.0.1:9001` (`just flow`). Studio owns the queue and library;
-launcher starts models; flow saves and submits repeatable chains.
+launcher (Rust, `launcher/`) starts models; flow saves and submits repeatable chains.
 
 Plan and status: [`PLAN.md`](PLAN.md).
 

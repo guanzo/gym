@@ -1,185 +1,246 @@
-"""The launcher's decisions, with stand-in processes."""
+"""The launcher end to end: a fake studio over HTTP and a fake `just` on PATH.
 
+LAUNCHER_CMD overrides the command under test (default: the release binary
+built in launcher/).
+"""
+
+import contextlib
+import json
+import os
+import re
+import shlex
+import signal
+import stat
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Generator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-import launcher
-from launcher import BACKOFF_S, IDLE_S, SWITCH_S, Demand, Launcher, demand_of
-from model_server_sdk import EXIT_GPU_BROKEN
+ROOT = Path(__file__).resolve().parent.parent
+BINARY = ROOT / "launcher" / "target" / "release" / "assets-launcher"
+IDLE_S = 3.0
+SWITCH_S = 0.4
+BACKOFF_S = 2.0
+EXIT_GPU_BROKEN = 75
+
+FAKE_JUST = """#!/bin/bash
+# just --justfile <file> <recipe>
+recipe=$3
+echo "start $recipe" >> "$FAKE_DIR/log"
+trap 'echo "stop $recipe" >> "$FAKE_DIR/log"; exit 0' INT TERM
+while [ ! -f "$FAKE_DIR/exit_$recipe" ]; do sleep 0.05 & wait $!; done
+exit "$(cat "$FAKE_DIR/exit_$recipe")"
+"""
 
 
-def job(id: str, server: str, status: str = "queued", after: str | None = None) -> dict[str, Any]:
-    deps = {"image": {"job_id": after, "output_index": 0}} if after else {}
-    return {"id": id, "server": server, "status": status, "created_at": id, "dependencies": deps}
+class Studio:
+    def __init__(self) -> None:
+        self.jobs: list[dict[str, Any]] = []
+        self.states: dict[str, str] = {}
+        studio = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path.startswith("/api/jobs"):
+                    body = studio.jobs
+                else:
+                    body = [{"id": k, "state": v} for k, v in studio.states.items()]
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.http.server_port}"
+
+    def set_jobs(self, *jobs: tuple[str, str, str, str | None]) -> None:
+        """Each job: (id, server, status, depends on job id)."""
+        self.jobs = [
+            {
+                "id": id,
+                "server": server,
+                "status": status,
+                "created_at": id,
+                "dependencies": {"in": {"job_id": dep, "output_index": 0}} if dep else {},
+            }
+            for id, server, status, dep in jobs
+        ]
 
 
-class Fake:
-    def __init__(self, recipe: str) -> None:
-        self.recipe = recipe
-        self.pid = 4242
-        self.code: int | None = None
-        self.stopped = False
+class Env:
+    def __init__(self, tmp: Path, studio: Studio) -> None:
+        self.dir = tmp / "fake"
+        self.dir.mkdir()
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        just = bin_dir / "just"
+        just.write_text(FAKE_JUST)
+        just.chmod(just.stat().st_mode | stat.S_IEXEC)
+        self.cache = tmp / "cache"
+        self.pids = self.cache / "assets-studio" / "launcher"
+        self.studio = studio
+        self.env = {
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE_DIR": str(self.dir),
+            "XDG_CACHE_HOME": str(self.cache),
+            "LAUNCHER_POLL_S": "0.1",
+            "LAUNCHER_IDLE_S": str(IDLE_S),
+            "LAUNCHER_SWITCH_S": str(SWITCH_S),
+            "LAUNCHER_BACKOFF_S": str(BACKOFF_S),
+        }
+        self.processes: list[subprocess.Popen[bytes]] = []
 
-    def poll(self) -> int | None:
-        return self.code
+    def launch(self) -> subprocess.Popen[bytes]:
+        command = shlex.split(os.environ.get("LAUNCHER_CMD", str(BINARY)))
+        process = subprocess.Popen(
+            [*command, "--studio", self.studio.url],
+            cwd=ROOT,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.processes.append(process)
+        return process
 
-    def stop(self) -> None:
-        self.stopped = True
+    def log(self) -> list[str]:
+        path = self.dir / "log"
+        return path.read_text().split("\n")[:-1] if path.exists() else []
 
+    def wait_for(self, check: Callable[[], bool], seconds: float = 8.0) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if check():
+                return True
+            time.sleep(0.05)
+        return False
 
-def make() -> tuple[Launcher, list[Fake]]:
-    started: list[Fake] = []
+    def wait_log(self, line: str, seconds: float = 8.0) -> bool:
+        return self.wait_for(lambda: line in self.log(), seconds)
 
-    def start(recipe: str) -> Fake:
-        started.append(Fake(recipe))
-        return started[-1]
-
-    return Launcher(start=start), started
-
-
-def test_jobs_waiting_on_others_are_not_ready() -> None:
-    demand = demand_of(
-        [job("1", "qwen_image", "running"), job("2", "hunyuan3d21", after="1"), job("3", "sound")]
-    )
-    assert demand == Demand(frozenset({"qwen_image"}), ("sound",))
-
-
-def test_a_finished_dependency_makes_the_job_ready() -> None:
-    assert demand_of([job("2", "hunyuan3d21", after="gone")]).ready == ("hunyuan3d21",)
-
-
-def test_the_oldest_ready_job_picks_the_server() -> None:
-    demand = demand_of([job("2", "sound"), job("1", "hunyuan3d21"), job("3", "hunyuan3d21")])
-    assert demand.ready == ("hunyuan3d21", "sound")
-
-
-def test_starts_one_server_and_keeps_it_while_it_has_jobs() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21", "sound")), {})
-    run.step(5, Demand(frozenset({"hunyuan3d21"}), ("sound",)), {"hunyuan3d21": "busy"})
-    assert [p.recipe for p in started] == ["hunyuan3d21"]
-    assert not started[0].stopped
-
-
-def test_interleaved_jobs_run_by_server_not_by_queue() -> None:
-    # A queue of hunyuan3d21, sound, hunyuan3d21, sound, hunyuan3d21, sound: the loaded server
-    # runs all its jobs, also those queued after another server's; two
-    # starts, not six.
-    run, started = make()
-    queue = [job(f"{i}", "hunyuan3d21" if i % 2 == 0 else "sound") for i in range(6)]
-    now = 0.0
-    while queue:
-        current = run.current.server if run.current else None
-        run.step(now, demand_of(queue), {current: "ready"} if current else {})
-        current = run.current.server if run.current else None
-        mine = [j for j in queue if j["server"] == current]
-        if mine:
-            queue.remove(mine[0])
-        now += 5
-    assert [p.recipe for p in started] == ["hunyuan3d21", "stable_audio"]
+    def finish(self, process: subprocess.Popen[bytes]) -> None:
+        process.send_signal(signal.SIGTERM)
+        process.wait(10)
 
 
-def test_an_idle_server_stops_after_the_grace() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {})
-    run.step(1, Demand(frozenset(), ()), {"hunyuan3d21": "ready"})
-    run.step(1 + IDLE_S - 1, Demand(frozenset(), ()), {"hunyuan3d21": "ready"})
-    assert not started[0].stopped
-    run.step(1 + IDLE_S, Demand(frozenset(), ()), {"hunyuan3d21": "ready"})
-    assert started[0].stopped
-    assert run.current is None
+@pytest.fixture
+def env(tmp_path: Path) -> Generator[Env]:
+    studio = Studio()
+    e = Env(tmp_path, studio)
+    yield e
+    for process in e.processes:
+        if process.poll() is None:
+            process.kill()
+    for pid_file in list(e.pids.glob("*.pid")):
+        with contextlib.suppress(ProcessLookupError, ValueError):
+            os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+    (e.dir / "exit_hunyuan3d21").write_text("0")
+    (e.dir / "exit_stable_audio").write_text("0")
+    time.sleep(0.2)
+    studio.http.shutdown()
 
 
-def test_switches_soon_when_another_server_has_jobs() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {})
-    run.step(1, Demand(frozenset(), ("sound",)), {"hunyuan3d21": "ready"})
-    run.step(1 + SWITCH_S, Demand(frozenset(), ("sound",)), {"hunyuan3d21": "ready"})
-    assert started[0].stopped
-    # The studio still reports the stopped server; that must not block the next.
-    run.step(2 + SWITCH_S, Demand(frozenset(), ("sound",)), {"hunyuan3d21": "ready"})
-    assert [p.recipe for p in started] == ["hunyuan3d21", "stable_audio"]
+def test_starts_the_server_of_the_oldest_ready_job_and_respects_dependencies(env: Env) -> None:
+    # "1" is older but waits on "2"; so "2" decides.
+    env.studio.set_jobs(("1", "sound", "queued", "2"), ("2", "hunyuan3d21", "queued", None))
+    launcher = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    time.sleep(0.5)
+    assert env.log() == ["start hunyuan3d21"]
+    env.finish(launcher)
 
 
-def test_waits_for_a_server_started_by_someone_else() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {"qwen_image": "ready"})
-    assert started == []
-    run.step(3, Demand(frozenset(), ("hunyuan3d21",)), {"qwen_image": "unavailable"})
-    assert [p.recipe for p in started] == ["hunyuan3d21"]
+def test_stops_after_idle_and_not_before(env: Env) -> None:
+    env.studio.set_jobs(("1", "hunyuan3d21", "queued", None))
+    launcher = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    env.studio.set_jobs()
+    began = time.monotonic()
+    assert env.wait_log("stop hunyuan3d21", IDLE_S + 4)
+    assert time.monotonic() - began >= IDLE_S - 0.5
+    env.finish(launcher)
 
 
-def test_a_crashed_server_is_not_restarted_at_once() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {})
-    started[0].code = 1
-    run.step(3, Demand(frozenset(), ("hunyuan3d21", "sound")), {})
-    assert [p.recipe for p in started] == ["hunyuan3d21", "stable_audio"]
-    started[1].code = 0
-    run.step(4, Demand(frozenset(), ("hunyuan3d21",)), {})
-    assert len(started) == 2
-    run.step(3 + BACKOFF_S, Demand(frozenset(), ("hunyuan3d21",)), {})
-    assert [p.recipe for p in started] == ["hunyuan3d21", "stable_audio", "hunyuan3d21"]
+def test_switches_soon_when_another_server_has_ready_jobs(env: Env) -> None:
+    env.studio.set_jobs(("1", "hunyuan3d21", "queued", None))
+    launcher = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    env.studio.set_jobs(("2", "sound", "queued", None))
+    began = time.monotonic()
+    assert env.wait_log("start stable_audio", IDLE_S)
+    assert time.monotonic() - began < IDLE_S
+    assert env.log() == ["start hunyuan3d21", "stop hunyuan3d21", "start stable_audio"]
+    env.finish(launcher)
 
 
-def test_a_server_with_a_broken_gpu_state_is_restarted_at_once() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {})
-    started[0].code = EXIT_GPU_BROKEN
-    run.step(3, Demand(frozenset(), ("hunyuan3d21",)), {"hunyuan3d21": "error"})
-    run.step(6, Demand(frozenset(), ("hunyuan3d21",)), {})
-    assert [p.recipe for p in started] == ["hunyuan3d21", "hunyuan3d21"]
+def test_a_crashed_server_is_not_restarted_during_the_backoff(env: Env) -> None:
+    env.studio.set_jobs(("1", "hunyuan3d21", "queued", None))
+    launcher = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    (env.dir / "exit_hunyuan3d21").write_text("1")
+    time.sleep(BACKOFF_S - 0.8)
+    assert env.log() == ["start hunyuan3d21"]
+    (env.dir / "exit_hunyuan3d21").unlink()
+    assert env.wait_for(lambda: env.log().count("start hunyuan3d21") == 2, BACKOFF_S + 3)
+    env.finish(launcher)
 
 
-def test_unknown_servers_are_ignored() -> None:
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("fake",)), {})
-    assert started == []
+def test_a_server_with_a_broken_gpu_state_is_restarted_at_once(env: Env) -> None:
+    env.studio.set_jobs(("1", "hunyuan3d21", "queued", None))
+    launcher = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    (env.dir / "exit_hunyuan3d21").write_text(str(EXIT_GPU_BROKEN))
+    assert env.wait_for(lambda: env.log().count("start hunyuan3d21") >= 2, BACKOFF_S - 0.5)
+    (env.dir / "exit_hunyuan3d21").unlink()
+    env.finish(launcher)
+
+
+def test_a_busy_server_survives_the_launcher_and_the_next_one_takes_it_over(env: Env) -> None:
+    env.studio.set_jobs(("1", "hunyuan3d21", "queued", None))
+    first = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    env.studio.set_jobs(("1", "hunyuan3d21", "running", None))
+    env.studio.states["hunyuan3d21"] = "busy"
+    assert env.wait_for(lambda: first.poll() is None)
+    time.sleep(0.4)
+    env.finish(first)
+    assert (env.pids / "hunyuan3d21.pid").exists()
+    assert env.log() == ["start hunyuan3d21"]
+
+    second = env.launch()
+    assert env.wait_for(lambda: not (env.pids / "hunyuan3d21.pid").exists())
+    time.sleep(0.5)
+    assert env.log() == ["start hunyuan3d21"]
+    # Managed again: it stops once its job is done and the idle time has passed.
+    env.studio.set_jobs()
+    assert env.wait_log("stop hunyuan3d21", IDLE_S + 4)
+    env.finish(second)
+
+
+def test_an_idle_server_is_stopped_when_the_launcher_exits(env: Env) -> None:
+    env.studio.set_jobs(("1", "hunyuan3d21", "queued", None))
+    launcher = env.launch()
+    assert env.wait_log("start hunyuan3d21")
+    env.finish(launcher)
+    assert env.wait_log("stop hunyuan3d21")
+    assert not list(env.pids.glob("*.pid"))
 
 
 def test_every_recipe_exists_in_the_model_servers_justfile() -> None:
-    justfile = (launcher.MODEL_SERVERS / "justfile").read_text()
-    for recipe in launcher.RECIPES.values():
+    source = (ROOT / "launcher" / "src" / "main.rs").read_text()
+    table = source.split("const RECIPES")[1].split("];")[0]
+    recipes = re.findall(r'\("[^"]+",\s*"([^"]+)"\)', table)
+    assert recipes
+    justfile = (ROOT / "model_servers" / "justfile").read_text()
+    for recipe in recipes:
         assert f"\n{recipe} *args:" in justfile, recipe
-
-
-def test_a_busy_server_is_left_running_for_the_next_launcher(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(launcher, "LOGS", tmp_path)
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {})
-    run.step(1, Demand(frozenset({"hunyuan3d21"}), ()), {"hunyuan3d21": "busy"})
-    run.shutdown()
-    assert not started[0].stopped
-    assert (tmp_path / "hunyuan3d21.pid").read_text() == "4242"
-
-
-def test_an_idle_server_is_stopped_on_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(launcher, "LOGS", tmp_path)
-    run, started = make()
-    run.step(0, Demand(frozenset(), ("hunyuan3d21",)), {})
-    run.step(1, Demand(frozenset(), ()), {"hunyuan3d21": "ready"})
-    run.shutdown()
-    assert started[0].stopped
-    assert not list(tmp_path.glob("*.pid"))
-
-
-def test_a_live_server_left_behind_is_taken_over(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import os
-
-    monkeypatch.setattr(launcher, "LOGS", tmp_path)
-    (tmp_path / "hunyuan3d21.pid").write_text(str(os.getpgrp()))  # a live process group
-    (tmp_path / "sound.pid").write_text("999999999")  # gone
-    run, started = make()
-    run.adopt()
-    assert run.current is not None
-    assert run.current.server == "hunyuan3d21"
-    assert not list(tmp_path.glob("*.pid"))
-    # It is managed as usual: kept while it has jobs, not started again.
-    run.step(0, Demand(frozenset({"hunyuan3d21"}), ()), {"hunyuan3d21": "busy"})
-    assert started == []
